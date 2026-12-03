@@ -1,213 +1,157 @@
 const API = '/api';
+const TOKEN_KEY = 'helpdesk_token';
 
-function headers(userId) {
+export function setToken(token) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+export function getToken() {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+function headers() {
   const h = { 'Content-Type': 'application/json' };
-  if (userId) h['X-User-Id'] = userId;
+  const token = getToken();
+  if (token) h.Authorization = `Bearer ${token}`;
   return h;
 }
 
-export async function register({ email, displayName, azureId }) {
-  const res = await fetch(`${API}/auth/register`, {
-    method: 'POST',
-    headers: headers(),
-    body: JSON.stringify({ email, displayName, azureId }),
+async function request(path, options = {}) {
+  const res = await fetch(`${API}${path}`, {
+    ...options,
+    headers: { ...headers(), ...(options.headers || {}) },
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Register failed');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
 
-export async function getMe(userId) {
-  const res = await fetch(`${API}/auth/me`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Not authenticated');
-  return data;
+export function getSetup() {
+  return request('/auth/setup');
 }
 
-export async function getUsers(userId) {
-  const res = await fetch(`${API}/users`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to load users');
-  return data;
-}
-
-export async function getPendingUsers(userId) {
-  const res = await fetch(`${API}/users/pending`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
-}
-
-export async function getGroupsForUser(userId, targetUserId) {
-  const res = await fetch(`${API}/users/${targetUserId}/groups`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
-}
-
-export async function approveUser(userId, targetUserId, approved) {
-  const res = await fetch(`${API}/users/approve`, {
+export function setup({ email, displayName, password }) {
+  return request('/auth/setup', {
     method: 'POST',
-    headers: headers(userId),
-    body: JSON.stringify({ userId: targetUserId, approved }),
+    body: JSON.stringify({ email, displayName, password }),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
 }
 
-export async function setUserGroups(userId, targetUserId, groupIds) {
-  const res = await fetch(`${API}/users/${targetUserId}/groups`, {
+export function register({ email, displayName, password }) {
+  return request('/auth/register', {
     method: 'POST',
-    headers: headers(userId),
-    body: JSON.stringify({ groupIds }),
+    body: JSON.stringify({ email, displayName, password }),
   });
-  if (!res.ok) {
-    const data = await res.json();
-    throw new Error(data.error || 'Failed');
-  }
 }
 
-export async function resetPassword(userId, targetUserId, newPassword) {
-  const res = await fetch(`${API}/auth/reset-password`, {
+export function login({ email, password }) {
+  return request('/auth/login', {
     method: 'POST',
-    headers: headers(userId),
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export function azureLogin(idToken) {
+  return request('/auth/azure', {
+    method: 'POST',
+    body: JSON.stringify({ idToken }),
+  });
+}
+
+export function logout() {
+  return request('/auth/logout', { method: 'POST' });
+}
+
+export function getMe() {
+  return request('/auth/me');
+}
+
+export function getUsers() {
+  return request('/users');
+}
+
+export function getAssignees() {
+  return request('/users/assignees');
+}
+
+export function updateUserAccess(userId, body) {
+  return request(`/users/${userId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
+}
+
+export function resetPassword(targetUserId, newPassword) {
+  return request('/auth/reset-password', {
+    method: 'POST',
     body: JSON.stringify({ userId: targetUserId, newPassword }),
   });
-  if (!res.ok) {
-    const data = await res.json();
-    throw new Error(data.error || 'Failed');
+}
+
+export function getTickets(params = {}) {
+  const q = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') q.set(key, value);
   }
+  const query = q.toString();
+  return request(`/tickets${query ? `?${query}` : ''}`);
 }
 
-export async function getGroups(userId) {
-  const res = await fetch(`${API}/groups`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
+export function getTicketStats() {
+  return request('/tickets/stats');
 }
 
-export async function getTickets(userId, params = {}) {
-  const q = new URLSearchParams(params).toString();
-  const res = await fetch(`${API}/tickets${q ? `?${q}` : ''}`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
+export function searchTickets(q) {
+  return request(`/tickets/search?q=${encodeURIComponent(q)}`);
 }
 
-export async function searchTickets(userId, q) {
-  const res = await fetch(`${API}/tickets/search?q=${encodeURIComponent(q)}`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
+export function getTicket(ticketId) {
+  return request(`/tickets/${ticketId}`);
 }
 
-export async function getTicket(userId, ticketId) {
-  const res = await fetch(`${API}/tickets/${ticketId}`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
+export function createTicket(body) {
+  return request('/tickets', { method: 'POST', body: JSON.stringify(body) });
 }
 
-export async function createTicket(userId, body) {
-  const res = await fetch(`${API}/tickets`, {
+export function updateTicket(ticketId, body) {
+  return request(`/tickets/${ticketId}`, { method: 'PATCH', body: JSON.stringify(body) });
+}
+
+export function addComment(ticketId, content) {
+  return request(`/tickets/${ticketId}/comments`, {
     method: 'POST',
-    headers: headers(userId),
-    body: JSON.stringify(body),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
-}
-
-export async function updateTicket(userId, ticketId, body) {
-  const res = await fetch(`${API}/tickets/${ticketId}`, {
-    method: 'PATCH',
-    headers: headers(userId),
-    body: JSON.stringify(body),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
-}
-
-export async function addComment(userId, ticketId, content) {
-  const res = await fetch(`${API}/tickets/${ticketId}/comments`, {
-    method: 'POST',
-    headers: headers(userId),
     body: JSON.stringify({ content }),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
 }
 
-export async function getSettings(userId) {
-  const res = await fetch(`${API}/settings`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
+export function getSettings() {
+  return request('/settings');
 }
 
-export async function savePaychexSettings(userId, { apiKey, apiSecret }) {
-  const res = await fetch(`${API}/settings/paychex`, {
+export function savePaychexSettings(body) {
+  return request('/settings/paychex', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export function saveEmailJSSettings(body) {
+  return request('/settings/emailjs', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export function getEmailJSConfig() {
+  return request('/settings/emailjs-config');
+}
+
+export function getPaychexCompanies() {
+  return request('/paychex/companies');
+}
+
+export function getPaychexWorkers(companyId) {
+  return request(`/paychex/workers?companyId=${encodeURIComponent(companyId)}`);
+}
+
+export function importAzureUsers(users) {
+  return request('/azure/import-users', {
     method: 'POST',
-    headers: headers(userId),
-    body: JSON.stringify({ apiKey, apiSecret }),
-  });
-  if (!res.ok) {
-    const data = await res.json();
-    throw new Error(data.error || 'Failed');
-  }
-}
-
-export async function saveEmailJSSettings(userId, { serviceId, templateId, publicKey }) {
-  const res = await fetch(`${API}/settings/emailjs`, {
-    method: 'POST',
-    headers: headers(userId),
-    body: JSON.stringify({ serviceId, templateId, publicKey }),
-  });
-  if (!res.ok) {
-    const data = await res.json();
-    throw new Error(data.error || 'Failed');
-  }
-}
-
-export async function getEmailJSPublicKey(userId) {
-  const res = await fetch(`${API}/settings/emailjs-public-key`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data.publicKey;
-}
-
-export async function getEmailJSConfig(userId) {
-  const res = await fetch(`${API}/settings/emailjs-config`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed');
-  return data;
-}
-
-export async function getPaychexCompanies(userId) {
-  const res = await fetch(`${API}/paychex/companies`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || data.message || 'Failed');
-  return data;
-}
-
-export async function getPaychexWorkers(userId, companyId) {
-  const res = await fetch(`${API}/paychex/workers?companyId=${encodeURIComponent(companyId)}`, { headers: headers(userId) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || data.message || 'Failed');
-  return data;
-}
-
-export async function importAzureUsers(userId, users) {
-  const res = await fetch(`${API}/azure/import-users`, {
-    method: 'POST',
-    headers: headers(userId),
     body: JSON.stringify({ users }),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Import failed');
-  return data;
 }

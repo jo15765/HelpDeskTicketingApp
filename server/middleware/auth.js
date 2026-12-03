@@ -1,36 +1,25 @@
-import db from '../db.js';
+import { bearerToken, userFromToken } from '../lib/security.js';
+import { isActive, isAdmin } from '../lib/access.js';
 
 export function attachDb(req, res, next) {
-  req.db = db;
+  req.db = req.app.locals.db;
   next();
 }
 
 export function authMiddleware(req, res, next) {
-  const userId = req.headers['x-user-id'] || req.query.userId;
-  if (!userId) {
-    return res.status(401).json({ error: 'Not authenticated' });
-  }
-  const user = req.db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-  if (!user) {
-    return res.status(401).json({ error: 'User not found' });
-  }
+  const user = userFromToken(req.db, bearerToken(req));
+  if (!user) return res.status(401).json({ error: 'Not authenticated' });
   req.user = user;
-  req.userId = userId;
+  req.userId = user.id;
   next();
 }
 
-export function requireApproved(req, res, next) {
-  if (!req.user.approved) {
-    return res.status(403).json({ error: 'Account pending approval' });
-  }
+export function requireActive(req, res, next) {
+  if (!isActive(req.user)) return res.status(403).json({ error: 'Account is not active' });
   next();
 }
 
-export function canApproveUsers(req) {
-  const rows = req.db.prepare(
-    `SELECT g.can_approve_users FROM user_groups ug
-     JOIN groups g ON g.id = ug.group_id
-     WHERE ug.user_id = ? AND g.can_approve_users = 1`
-  ).all(req.userId);
-  return rows.length > 0;
+export function requireAdmin(req, res, next) {
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Administrators only' });
+  next();
 }

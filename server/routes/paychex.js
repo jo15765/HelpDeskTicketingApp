@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { authMiddleware, requireApproved } from '../middleware/auth.js';
+import { authMiddleware, requireAdmin } from '../middleware/auth.js';
 
 function getSetting(db, key) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -26,7 +26,7 @@ async function getPaychexToken(db) {
   return data.access_token;
 }
 
-router.get('/companies', authMiddleware, requireApproved, async (req, res) => {
+router.get('/companies', authMiddleware, requireAdmin, async (req, res) => {
   const token = await getPaychexToken(req.db);
   if (!token) {
     return res.status(400).json({ error: 'Paychex not configured' });
@@ -46,7 +46,7 @@ router.get('/companies', authMiddleware, requireApproved, async (req, res) => {
   res.json(data);
 });
 
-router.get('/workers', authMiddleware, requireApproved, async (req, res) => {
+router.get('/workers', authMiddleware, requireAdmin, async (req, res) => {
   const token = await getPaychexToken(req.db);
   if (!token) return res.status(400).json({ error: 'Paychex not configured' });
   const { companyId } = req.query;

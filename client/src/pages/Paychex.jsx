@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { useAuth } from '../AuthContext';
 import * as api from '../api';
 
 export default function Paychex() {
-  const { userId } = useAuth();
   const [companies, setCompanies] = useState([]);
   const [workers, setWorkers] = useState([]);
   const [selectedCompany, setSelectedCompany] = useState('');
@@ -13,7 +11,7 @@ export default function Paychex() {
   useEffect(() => {
     setLoading(true);
     setError('');
-    api.getPaychexCompanies(userId).then((data) => {
+    api.getPaychexCompanies().then((data) => {
       const list = Array.isArray(data) ? data : data?.content || [];
       setCompanies(list);
       setLoading(false);
@@ -21,7 +19,7 @@ export default function Paychex() {
       setError(err.message || 'Failed to load companies');
       setLoading(false);
     });
-  }, [userId]);
+  }, []);
 
   useEffect(() => {
     if (!selectedCompany) {
@@ -29,7 +27,7 @@ export default function Paychex() {
       return;
     }
     setLoading(true);
-    api.getPaychexWorkers(userId, selectedCompany).then((data) => {
+    api.getPaychexWorkers(selectedCompany).then((data) => {
       const list = Array.isArray(data) ? data : data?.content || [];
       setWorkers(list);
       setLoading(false);
@@ -37,7 +35,7 @@ export default function Paychex() {
       setError(err.message || 'Failed to load workers');
       setLoading(false);
     });
-  }, [userId, selectedCompany]);
+  }, [selectedCompany]);
 
   return (
     <div>

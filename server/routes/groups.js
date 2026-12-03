@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'crypto';
-import { authMiddleware, requireApproved, canApproveUsers } from '../middleware/auth.js';
+import { authMiddleware } from '../middleware/auth.js';
+import { isAdmin } from '../lib/access.js';
 
 const router = Router();
 
@@ -10,19 +11,26 @@ router.get('/', authMiddleware, (req, res) => {
 });
 
 router.post('/', authMiddleware, (req, res) => {
-  if (!canApproveUsers(req)) return res.status(403).json({ error: 'Forbidden' });
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Administrators only' });
   const { name, canApproveUsers: cap, description } = req.body;
   if (!name) return res.status(400).json({ error: 'name required' });
   const id = randomUUID();
-  req.db.prepare(
-    'INSERT INTO groups (id, name, can_approve_users, description) VALUES (?, ?, ?, ?)'
-  ).run(id, name, cap ? 1 : 0, description || null);
+  try {
+    req.db.prepare(
+      'INSERT INTO groups (id, name, can_approve_users, description) VALUES (?, ?, ?, ?)'
+    ).run(id, name.trim(), cap ? 1 : 0, description || null);
+  } catch (err) {
+    if (String(err.message).includes('UNIQUE')) {
+      return res.status(409).json({ error: 'A group with that name already exists' });
+    }
+    throw err;
+  }
   const group = req.db.prepare('SELECT * FROM groups WHERE id = ?').get(id);
   res.status(201).json({ group });
 });
 
 router.put('/:id', authMiddleware, (req, res) => {
-  if (!canApproveUsers(req)) return res.status(403).json({ error: 'Forbidden' });
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Administrators only' });
   const { name, can_approve_users, description } = req.body;
   const g = req.db.prepare('SELECT * FROM groups WHERE id = ?').get(req.params.id);
   if (!g) return res.status(404).json({ error: 'Group not found' });

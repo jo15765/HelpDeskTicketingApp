@@ -24,6 +24,8 @@ export async function sendTicketEmail(event, ticket, comment) {
     ticket_title: ticket?.title,
     ticket_description: ticket?.description || '',
     ticket_status: ticket?.status,
+    ticket_priority: ticket?.priority || '',
+    ticket_assignee: ticket?.assignee_name || '',
     comment_content: comment?.content || '',
     comment_user: comment?.user_name || '',
   };

@@ -2,12 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { useAuth } from '../AuthContext';
 import * as api from '../api';
+import { ROLE_LABELS } from '../format';
 
 const hasAzure = !!import.meta.env.VITE_AZURE_CLIENT_ID;
+const roleOptions = [['', 'Unassigned'], ...Object.entries(ROLE_LABELS)];
 
 function ImportFromAzureButton({ onImported }) {
   const { instance } = useMsal();
-  const { userId } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -16,19 +17,12 @@ function ImportFromAzureButton({ onImported }) {
     setLoading(true);
     try {
       const result = await instance.acquireTokenSilent({ scopes: ['User.Read.All'] }).catch(() => instance.acquireTokenPopup({ scopes: ['User.Read.All'] }));
-      const res = await fetch('https://graph.microsoft.com/v1.0/users?$select=id,displayName,mail,userPrincipalName,jobTitle', {
+      const res = await fetch('https://graph.microsoft.com/v1.0/users?$select=id,displayName,mail,userPrincipalName', {
         headers: { Authorization: `Bearer ${result.accessToken}` },
       });
       if (!res.ok) throw new Error('Failed to fetch users from Microsoft Graph');
       const data = await res.json();
-      const users = (data.value || []).map((u) => ({
-        id: u.id,
-        mail: u.mail,
-        userPrincipalName: u.userPrincipalName,
-        displayName: u.displayName,
-        jobTitle: u.jobTitle,
-      }));
-      await api.importAzureUsers(userId, users);
+      await api.importAzureUsers(data.value || []);
       onImported?.();
     } catch (err) {
       setError(err.message || 'Import failed');
@@ -48,121 +42,103 @@ function ImportFromAzureButton({ onImported }) {
 }
 
 export default function Users() {
-  const { userId, canApproveUsers } = useAuth();
+  const { refresh } = useAuth();
   const [users, setUsers] = useState([]);
-  const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [editingGroups, setEditingGroups] = useState(null);
-  const [selectedGroupIds, setSelectedGroupIds] = useState([]);
+  const [error, setError] = useState('');
   const [resettingPassword, setResettingPassword] = useState(null);
   const [newPassword, setNewPassword] = useState('');
 
+  const load = () => api.getUsers().then(({ users: next }) => setUsers(next || []));
+
   useEffect(() => {
-    Promise.all([api.getUsers(userId), api.getGroups(userId)]).then(([u, g]) => {
-      setUsers(u.users || []);
-      setGroups(g.groups || []);
-    }).finally(() => setLoading(false));
-  }, [userId]);
+    load().finally(() => setLoading(false));
+  }, []);
 
-  const openGroupEdit = (user) => {
-    api.getGroupsForUser(userId, user.id).then(({ groups: gs }) => {
-      setSelectedGroupIds((gs || []).map((g) => g.id));
-      setEditingGroups(user);
-    }).catch(() => setEditingGroups(user));
-  };
-
-  const saveGroups = async () => {
-    if (!editingGroups) return;
+  const changeAccess = async (user, patch) => {
+    setError('');
+    const role = patch.role === undefined ? user.role : patch.role;
+    const active = role ? (patch.active === undefined ? user.active : patch.active) : false;
     try {
-      await api.setUserGroups(userId, editingGroups.id, selectedGroupIds);
-      setEditingGroups(null);
-      const { users: u } = await api.getUsers(userId);
-      setUsers(u || []);
+      const { user: next } = await api.updateUserAccess(user.id, { role: role || null, active });
+      setUsers((rows) => rows.map((row) => (row.id === next.id ? next : row)));
+      await refresh();
     } catch (err) {
-      alert(err.message);
+      setError(err.message);
+      await load();
     }
   };
 
   const resetPassword = async (targetUserId) => {
-    if (!newPassword.trim()) return;
+    if (newPassword.length < 8) {
+      setError('Password must be at least 8 characters');
+      return;
+    }
     try {
-      await api.resetPassword(userId, targetUserId, newPassword);
+      await api.resetPassword(targetUserId, newPassword);
       setResettingPassword(null);
       setNewPassword('');
     } catch (err) {
-      alert(err.message);
+      setError(err.message);
     }
-  };
-
-  const getUserGroups = (user) => {
-    const names = user.group_names;
-    return names ? names.split(',') : [];
   };
 
   if (loading) return <div className="text-slate-500 py-8">Loading...</div>;
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold text-white mb-6">Users</h1>
-      {hasAzure && canApproveUsers && <ImportFromAzureButton onImported={() => api.getUsers(userId).then((u) => setUsers(u.users || []))} />}
-      <div className="bg-surface-light border border-slate-700 rounded-xl overflow-hidden">
+      <h1 className="text-2xl font-semibold text-white mb-2">Users</h1>
+      <p className="text-slate-500 mb-6">Assign each person to Admin, Technician, or Reporter, then mark them active.</p>
+      {error && <div className="mb-4 p-3 rounded-lg bg-red-500/10 text-red-300 text-sm">{error}</div>}
+      {hasAzure && <ImportFromAzureButton onImported={() => load().then(refresh)} />}
+      <div className="bg-surface-light border border-slate-700 rounded-xl overflow-x-auto">
         <table className="w-full">
           <thead>
             <tr className="text-left text-slate-500 text-sm border-b border-slate-700">
               <th className="px-4 py-3">Name</th>
               <th className="px-4 py-3">Email</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Groups</th>
-              {canApproveUsers && <th className="px-4 py-3">Actions</th>}
+              <th className="px-4 py-3">Group</th>
+              <th className="px-4 py-3">Active</th>
+              <th className="px-4 py-3">Password</th>
             </tr>
           </thead>
           <tbody>
-            {users.map((u) => (
-              <tr key={u.id} className="border-b border-slate-700/50">
-                <td className="px-4 py-3 text-white">{u.display_name || u.email}</td>
-                <td className="px-4 py-3 text-slate-400">{u.email}</td>
+            {users.map((user) => (
+              <tr key={user.id} className="border-b border-slate-700/50">
+                <td className="px-4 py-3 text-white">{user.display_name || user.email}</td>
+                <td className="px-4 py-3 text-slate-400">{user.email}</td>
                 <td className="px-4 py-3">
-                  <span className={u.approved ? 'text-brand-400' : 'text-amber-400'}>{u.approved ? 'Approved' : 'Pending'}</span>
+                  <select
+                    value={user.role || ''}
+                    onChange={(e) => changeAccess(user, { role: e.target.value })}
+                    className="px-3 py-2 rounded-lg bg-slate-800 border border-slate-600 text-white"
+                  >
+                    {roleOptions.map(([value, label]) => <option key={value || 'none'} value={value}>{label}</option>)}
+                  </select>
                 </td>
-                <td className="px-4 py-3 text-slate-400">{getUserGroups(u).join(', ') || '—'}</td>
-                {canApproveUsers && (
-                  <td className="px-4 py-3">
-                    <button onClick={() => openGroupEdit(u)} className="text-brand-400 hover:underline text-sm mr-3">Edit groups</button>
-                    <button onClick={() => setResettingPassword(u.id)} className="text-slate-400 hover:underline text-sm">Reset password</button>
-                  </td>
-                )}
+                <td className="px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={!!user.active}
+                    disabled={!user.role}
+                    onChange={(e) => changeAccess(user, { active: e.target.checked })}
+                    aria-label={`Active ${user.email}`}
+                  />
+                </td>
+                <td className="px-4 py-3">
+                  <button onClick={() => { setResettingPassword(user.id); setNewPassword(''); }} className="text-slate-300 hover:underline text-sm">Reset</button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
 
-      {editingGroups && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={() => setEditingGroups(null)}>
-          <div className="bg-surface-light border border-slate-700 rounded-2xl p-6 max-w-md w-full" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-lg font-medium text-white mb-4">Edit groups for {editingGroups.display_name || editingGroups.email}</h2>
-            <div className="space-y-2 mb-6">
-              {groups.map((g) => (
-                <label key={g.id} className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={selectedGroupIds.includes(g.id)} onChange={(e) => setSelectedGroupIds((prev) => e.target.checked ? [...prev, g.id] : prev.filter((id) => id !== g.id))} className="rounded border-slate-600 text-brand-600" />
-                  <span className="text-slate-300">{g.name}</span>
-                  {g.can_approve_users ? <span className="text-xs text-slate-500">(can approve)</span> : null}
-                </label>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              <button onClick={saveGroups} className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white">Save</button>
-              <button onClick={() => setEditingGroups(null)} className="px-4 py-2 rounded-xl bg-slate-700 text-slate-300">Cancel</button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {resettingPassword && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={() => setResettingPassword(null)}>
           <div className="bg-surface-light border border-slate-700 rounded-2xl p-6 max-w-md w-full" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-medium text-white mb-4">Reset password</h2>
-            <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New password" className="w-full px-4 py-3 rounded-xl bg-slate-800 border border-slate-600 text-white mb-4" />
+            <input type="password" minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New password (8+ characters)" className="w-full px-4 py-3 rounded-xl bg-slate-800 border border-slate-600 text-white mb-4" />
             <div className="flex gap-2">
               <button onClick={() => resetPassword(resettingPassword)} className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white">Reset</button>
               <button onClick={() => { setResettingPassword(null); setNewPassword(''); }} className="px-4 py-2 rounded-xl bg-slate-700 text-slate-300">Cancel</button>

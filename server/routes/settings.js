@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { authMiddleware, canApproveUsers } from '../middleware/auth.js';
+import { authMiddleware } from '../middleware/auth.js';
+import { isAdmin } from '../lib/access.js';
 
 const router = Router();
 
@@ -13,7 +14,7 @@ function setSetting(db, key, value) {
 }
 
 router.get('/', authMiddleware, (req, res) => {
-  if (!canApproveUsers(req)) return res.status(403).json({ error: 'Forbidden' });
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Administrators only' });
   const db = req.db;
   res.json({
     paychex: {
@@ -29,7 +30,7 @@ router.get('/', authMiddleware, (req, res) => {
 });
 
 router.post('/paychex', authMiddleware, (req, res) => {
-  if (!canApproveUsers(req)) return res.status(403).json({ error: 'Forbidden' });
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Administrators only' });
   const { apiKey, apiSecret } = req.body;
   if (apiKey !== undefined) setSetting(req.db, 'paychex_api_key', apiKey);
   if (apiSecret !== undefined) setSetting(req.db, 'paychex_api_secret', apiSecret);
@@ -37,7 +38,7 @@ router.post('/paychex', authMiddleware, (req, res) => {
 });
 
 router.post('/emailjs', authMiddleware, (req, res) => {
-  if (!canApproveUsers(req)) return res.status(403).json({ error: 'Forbidden' });
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Administrators only' });
   const { serviceId, templateId, publicKey } = req.body;
   if (serviceId !== undefined) setSetting(req.db, 'emailjs_service_id', serviceId);
   if (templateId !== undefined) setSetting(req.db, 'emailjs_template_id', templateId);
